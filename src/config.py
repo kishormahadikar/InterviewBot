@@ -32,7 +32,7 @@ class Settings(BaseSettings):
 
     # Backward-compatible override for maximum questions per interview.
     # New preferred setting: INTERVIEW_MAX_QUESTIONS
-    INTERVIEW_MAX_QUESTIONS: int = Field(default=20)
+    INTERVIEW_MAX_QUESTIONS: int = Field(default=5)
 
     # Pause between candidate answer and the next question (seconds)
     INTER_QUESTION_PAUSE_SECONDS: float = Field(default=5.0)

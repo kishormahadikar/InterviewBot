@@ -251,8 +251,11 @@
             // schedule reveal
             setTimeout(() => {
               try {
-                if (elQuestion) elQuestion.textContent = q;
-                appendTranscript('Question: ' + q, 'question');
+                const idx = msg.index || '';
+                const total = msg.total || '';
+                const qDisplay = (idx && total) ? `Question ${idx} of ${total}: ${q}` : q;
+                if (elQuestion) elQuestion.textContent = qDisplay;
+                appendTranscript('Question: ' + qDisplay, 'question');
                 maybeSpeak(q);
                 // enable mic UI so user can respond
                 try { if (elMicButton) elMicButton.disabled = false; } catch (e) {}
@@ -261,8 +264,11 @@
               }
             }, delay);
           } else {
-            if (elQuestion) elQuestion.textContent = q;
-            appendTranscript('Question: ' + q, 'question');
+            const idx = msg.index || '';
+            const total = msg.total || '';
+            const qDisplay = (idx && total) ? `Question ${idx} of ${total}: ${q}` : q;
+            if (elQuestion) elQuestion.textContent = qDisplay;
+            appendTranscript('Question: ' + qDisplay, 'question');
             maybeSpeak(q);
             try { if (elMicButton) elMicButton.disabled = false; } catch (e) {}
           }
@@ -330,15 +336,26 @@
     if (!elVoiceToggle) return;
     if (!elVoiceToggle.checked) return;
 
-    // Initialize tts flags if missing
+    // Init guards
     try {
       if (typeof window._tts_playing === 'undefined') window._tts_playing = false;
       if (typeof window._tts_was_listening === 'undefined') window._tts_was_listening = false;
+      if (typeof window._last_spoken_text === 'undefined') window._last_spoken_text = "";
+      if (typeof window._last_spoken_at === 'undefined') window._last_spoken_at = 0;
+    } catch (e) {}
+
+    // Avoid repeating identical text within 10s
+    try {
+      const now = Date.now();
+      if (String(window._last_spoken_text) === String(text) && (now - (window._last_spoken_at || 0) < 10000)) {
+        return;
+      }
     } catch (e) {}
 
     try {
       const mgr = (typeof window !== 'undefined' && window.SpeechManager) ? window.SpeechManager : null;
-      // If manager is listening, stop it temporarily to avoid feedback
+
+      // Stop manager listening if active
       try {
         if (mgr && mgr.isListening) {
           try { mgr.stopListening(); } catch (e) {}
@@ -350,48 +367,61 @@
         window._tts_was_listening = false;
       }
 
-      // Prevent mic while TTS plays
       try { if (elMicButton) elMicButton.disabled = true; } catch (e) {}
 
-      window._tts_playing = true;
+      const playUtterance = () => {
+        window._tts_playing = true;
+        const utter = new SpeechSynthesisUtterance(text);
 
-      // Use SpeechSynthesisUtterance so we can get onend handler
-      const utter = new SpeechSynthesisUtterance(text);
-      try {
-        const mgrVoiceName = (mgr && mgr.speechSynthesisVoiceName) ? mgr.speechSynthesisVoiceName : null;
-        if (mgrVoiceName) {
-          const voices = window.speechSynthesis.getVoices();
-          const match = voices.find(v => v.name === mgrVoiceName);
-          if (match) utter.voice = match;
-        }
-      } catch (e) {}
-
-      utter.onend = function () {
+        // Choose a valid voice if available
         try {
-          window._tts_playing = false;
-          // Re-enable mic UI
-          try { if (elMicButton) elMicButton.disabled = false; } catch (e) {}
-          // Restart listening if it was active before TTS
-          try {
-            if (window._tts_was_listening && mgr && typeof mgr.startListening === 'function') {
-              // small delay before restarting to avoid immediate re-trigger
-              setTimeout(() => {
-                try { mgr.startListening(); } catch (e) { console.warn('Failed to restart listening after TTS', e); }
-              }, 250);
-            }
-          } catch (e) {}
+          const voices = window.speechSynthesis.getVoices() || [];
+          if (voices.length > 0) {
+            // prefer a default language match if possible
+            const preferred = voices.find(v => v.lang && v.lang.startsWith('en')) || voices[0];
+            if (preferred) utter.voice = preferred;
+          }
         } catch (e) {}
+
+        utter.onend = function () {
+          try {
+            window._tts_playing = false;
+            window._last_spoken_text = text;
+            window._last_spoken_at = Date.now();
+            try { if (elMicButton) elMicButton.disabled = false; } catch (e) {}
+            try {
+              if (window._tts_was_listening && mgr && typeof mgr.startListening === 'function') {
+                setTimeout(() => {
+                  try { mgr.startListening(); } catch (e) { console.warn('Failed to restart listening after TTS', e); }
+                }, 300);
+              }
+            } catch (e) {}
+          } catch (e) {}
+        };
+
+        utter.onerror = function (ev) {
+          console.warn('TTS error', ev);
+          try { window._tts_playing = false; } catch (e) {}
+          try { if (elMicButton) elMicButton.disabled = false; } catch (e) {}
+        };
+
+        try {
+          if (window.speechSynthesis && window.speechSynthesis.speaking) {
+            try { window.speechSynthesis.cancel(); } catch (e) {}
+            setTimeout(() => {
+              try { window.speechSynthesis.speak(utter); } catch (e) { console.warn('speak failed after cancel', e); }
+            }, 120);
+          } else {
+            try { window.speechSynthesis.speak(utter); } catch (e) { console.warn('speak failed', e); }
+          }
+        } catch (e) {
+          console.warn('TTS speak failed', e);
+          try { window._tts_playing = false; } catch (e) {}
+          try { if (elMicButton) elMicButton.disabled = false; } catch (e) {}
+        }
       };
 
-      utter.onerror = function (ev) {
-        console.warn('TTS error', ev);
-        try { window._tts_playing = false; } catch (e) {}
-        try { if (elMicButton) elMicButton.disabled = false; } catch (e) {}
-      };
-
-      // Cancel any ongoing speech and play
-      try { window.speechSynthesis.cancel(); } catch (e) {}
-      window.speechSynthesis.speak(utter);
+      playUtterance();
     } catch (e) {
       console.warn('TTS speak failed', e);
       try { window._tts_playing = false; } catch (e) {}

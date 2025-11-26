@@ -29,6 +29,189 @@ from src.errors import (
 logger = logging.getLogger(__name__)
 logger.addHandler(logging.NullHandler())
 
+# Helper utilities for saving interview records (transcripts, proctoring screenshots, summaries)
+import os
+from datetime import datetime
+
+def _ensure_record_dirs(session_id: str):
+    base = Path("static") / "records" / session_id
+    screenshots = base / "screenshots"
+    os.makedirs(screenshots, exist_ok=True)
+    return base, screenshots
+
+def _write_records_sync(session: Dict[str, Any]) -> None:
+    """
+    Synchronous helper that writes transcripts, proctoring report, and candidate_result to disk.
+    Called via asyncio.to_thread() to avoid blocking event loop.
+    """
+    try:
+        sid = session.get("session_id") or session.get("session_id")
+        if not sid:
+            return
+        base, screenshots_dir = _ensure_record_dirs(sid)
+
+        # Transcript: iterate session['transcripts'] if present, else fall back to conversation_history
+        transcripts = session.get("transcripts") or []
+        if not transcripts:
+            # convert conversation_history into transcripts
+            for i, m in enumerate(session.get("conversation_history", [])):
+                transcripts.append({
+                    "ts": None,
+                    "source": m.get("role", "unknown"),
+                    "text": m.get("content", "")
+                })
+
+        # write transcript.md
+        try:
+            with open(base / "transcript.md", "w", encoding="utf-8") as f:
+                for t in transcripts:
+                    ts = t.get("ts")
+                    if ts:
+                        f.write(f"- [{datetime.fromtimestamp(ts).isoformat()}] ({t.get('source')})\n")
+                    else:
+                        f.write(f"- ({t.get('source')})\n")
+                    f.write(f"  {t.get('text')}\n\n")
+        except Exception:
+            # ignore individual write errors but log
+            logging.exception("Failed to write transcript.md for session %s", sid)
+
+        # proctoring_report.md
+        try:
+            with open(base / "proctoring_report.md", "w", encoding="utf-8") as f:
+                f.write("# Proctoring Report\n\n")
+                for ev in session.get("proctoring_events", []):
+                    ts = ev.get("timestamp")
+                    if ts:
+                        f.write(f"- [{datetime.fromtimestamp(ts).isoformat()}] {ev.get('code')}: {ev.get('message')}\n")
+                    else:
+                        f.write(f"- {ev.get('code')}: {ev.get('message')}\n")
+                f.write("\n## Summaries\n\n")
+                for pf in session.get("proctoring_flags", []):
+                    f.write(f"- {pf.get('ts')}: {pf.get('summary')}\n\n")
+        except Exception:
+            logging.exception("Failed to write proctoring_report.md for session %s", sid)
+
+        # candidate_result.md (enhanced with agent report if available)
+        try:
+            with open(base / "candidate_result.md", "w", encoding="utf-8") as f:
+                f.write("# Candidate Interview Result\n\n")
+                # best-effort name extraction (prefer agent-extracted name if available)
+                resume_summary = session.get("resume_summary", "")
+                name = None
+                # attempt to find a name line in resume_summary
+                if resume_summary:
+                    first_line = resume_summary.splitlines()[0].strip() if resume_summary.splitlines() else ""
+                    name = first_line if len(first_line) < 80 else None
+
+                agent_report = session.get("final_agent_report") or {}
+                agent_name = agent_report.get("candidate_name") if isinstance(agent_report, dict) else None
+                inferred_name = agent_name or name
+
+                f.write(f"**Session ID:** {sid}\n\n")
+                f.write(f"**Candidate (inferred):** {inferred_name or 'N/A'}\n\n")
+
+                # Agent-produced interview summary if available, otherwise resume summary
+                f.write("## Interview Summary\n\n")
+                if agent_report and agent_report.get("interview_summary"):
+                    f.write(agent_report.get("interview_summary").strip() + "\n\n")
+                else:
+                    f.write(f"{session.get('resume_summary','')}\n\n")
+
+                # Scores: prefer aggregated_score from agent, fall back to session average
+                f.write("## Scores\n\n")
+                agg_score = None
+                if agent_report and isinstance(agent_report, dict):
+                    try:
+                        agg_score = int(agent_report.get("aggregated_score"))
+                    except Exception:
+                        agg_score = None
+
+                if agg_score is None:
+                    scores = session.get("scores", [])
+                    avg = None
+                    if scores:
+                        try:
+                            avg = sum(scores) / len(scores)
+                        except Exception:
+                            avg = None
+                    f.write(f"- Average score: {avg if avg is not None else 'N/A'}\n\n")
+                else:
+                    f.write(f"- Aggregated (agent) score: {agg_score}/10\n\n")
+
+                # Strengths and weaknesses from agent if present
+                f.write("## Strengths & Weaknesses\n\n")
+                if agent_report and isinstance(agent_report, dict):
+                    strengths = agent_report.get("strengths", []) or []
+                    weaknesses = agent_report.get("weaknesses", []) or []
+                    if strengths:
+                        f.write("### Strengths\n\n")
+                        for s in strengths:
+                            f.write(f"- {s}\n")
+                        f.write("\n")
+                    if weaknesses:
+                        f.write("### Weaknesses\n\n")
+                        for w in weaknesses:
+                            f.write(f"- {w}\n")
+                        f.write("\n")
+                    recs = agent_report.get("recommendations", []) or []
+                    if recs:
+                        f.write("### Recommendations\n\n")
+                        for r in recs:
+                            f.write(f"- {r}\n")
+                        f.write("\n")
+                else:
+                    f.write("See transcript and per-question feedback for details.\n\n")
+
+                # Keywords / topics
+                if agent_report and isinstance(agent_report, dict) and agent_report.get("keywords"):
+                    f.write("## Top topics\n\n")
+                    for k in agent_report.get("keywords", [])[:6]:
+                        f.write(f"- {k}\n")
+                    f.write("\n")
+
+                # Safety flags
+                if agent_report and isinstance(agent_report, dict) and agent_report.get("safety_flags"):
+                    f.write("## Safety flags\n\n")
+                    for sf in agent_report.get("safety_flags", []):
+                        f.write(f"- {sf}\n")
+                    f.write("\n")
+
+                # Link screenshots
+                f.write("## Screenshots\n\n")
+                ss = session.get("proctoring_screenshots", []) or []
+                if ss:
+                    for s in ss:
+                        rel = str(Path("static") / "records" / sid / "screenshots" / Path(s).name)
+                        f.write(f"- {rel}\n")
+                else:
+                    f.write("No screenshots captured.\n")
+        except Exception:
+            logging.exception("Failed to write candidate_result.md for session %s", sid)
+
+    except Exception:
+        logging.exception("Unexpected error while saving session records")
+
+def _save_screenshot_sync(session_id: str, img_bytes: bytes, ts: float) -> str:
+    """
+    Save raw image bytes to a screenshots directory for the session.
+    Returns the saved file path (str) or empty string on failure.
+    """
+    try:
+        base, screenshots = _ensure_record_dirs(session_id)
+        ts_str = datetime.fromtimestamp(ts).strftime("%Y%m%d_%H%M%S_%f")
+        filename = f"screenshot_{ts_str}.jpg"
+        dest = screenshots / filename
+        try:
+            with open(dest, "wb") as fh:
+                fh.write(img_bytes)
+        except Exception:
+            logging.exception("Failed to write screenshot for session %s", session_id)
+            return ""
+        return str(dest)
+    except Exception:
+        logging.exception("Failed to save screenshot for session %s", session_id)
+        return ""
+
 # In-memory session store
 # session_id -> session dict
 _sessions: Dict[str, Dict[str, Any]] = {}
@@ -157,18 +340,31 @@ async def process_resume_and_create_session(pdf_path: str) -> str:
 async def _generate_next_question(session: Dict[str, Any]) -> str:
     """
     Ask the LLM to generate the next interview question based on resume summary and conversation_history.
+    Pass the remaining question budget into the LLM so it can plan breadth vs depth.
     """
     resume_summary = session.get("resume_summary", "")
     conv = session.get("conversation_history", [])
+    settings = get_settings()
+    remaining = None
+    try:
+        max_q = int(session.get("max_questions", getattr(settings, "INTERVIEW_MAX_QUESTIONS", DEFAULT_MAX_QUESTIONS) or DEFAULT_MAX_QUESTIONS))
+        current = int(session.get("current_question_index", 0) or 0)
+        remaining = max(0, max_q - current)
+    except Exception:
+        remaining = None
+
     # openai_client.generate_interview_question is blocking, run in thread
     loop = asyncio.get_running_loop()
     try:
+        config = {"temperature": 0.7, "max_tokens": 80}
+        if remaining is not None:
+            config["remaining_questions"] = int(remaining)
         question = await loop.run_in_executor(
             None,
             openai_client.generate_interview_question,
             resume_summary,
             conv,
-            {"temperature": 0.7, "max_tokens": 80},
+            config,
         )
         return question or ""
     except Exception as exc:
@@ -210,27 +406,50 @@ async def step_interview(session_id: str, incoming_answer: Optional[str]) -> Lis
             messages.append({"type": "status", "status": "ended", "reason": "Interview already completed."})
             return messages
 
-        # If this is the first interaction (no last_question_text and no conversation), send greeting and first question
+        # If this is the first interaction (no last_question_text and no conversation), ask the LLM to craft an intro question
         if session.get("current_question_index", 0) == 0 and session.get("last_question_text") is None and incoming_answer in (None, ""):
             # Greeting/status
             messages.append({"type": "status", "status": "started", "message": "Interview session started."})
 
-            # Send a friendly greeting question asking the candidate to introduce themselves.
-            # This serves as the first prompt; the normal question generator will be used on subsequent turns.
-            greeting = (
-                "Welcome to the interview. To start, please introduce yourself briefly: "
-                "tell me your primary role/title, your top 2 technical strengths, and one recent accomplishment."
-            )
+            # Try to generate an introductory prompt using the LLM so the intro is consistent with the interview style.
+            loop = asyncio.get_running_loop()
+            resume_summary = session.get("resume_summary", "")
+            conv = session.get("conversation_history", []) or []
+            intro_q = None
+            try:
+                intro_hint = [
+                    {"role": "user", "content": "Produce a concise introductory prompt asking the candidate to introduce themselves: their role/title, top 2 technical strengths, and one recent accomplishment. Return only the prompt text."}
+                ]
+                # Call the same question generator but include the intro hint so the model returns a suitable first prompt.
+                intro_q = await loop.run_in_executor(
+                    None,
+                    openai_client.generate_interview_question,
+                    resume_summary,
+                    conv + intro_hint,
+                    {"temperature": 0.2, "max_completion_tokens": 80, "remaining_questions": session.get("max_questions")},
+                )
+                if isinstance(intro_q, str):
+                    intro_q = intro_q.strip()
+            except Exception as _:
+                intro_q = None
 
-            # Update session state with the greeting as the current question
-            session["last_question_text"] = greeting
-            session["conversation_history"].append({"role": "assistant", "content": greeting})
+            # Fallback to a safe default if LLM fails
+            if not intro_q:
+                intro_q = (
+                    "Welcome to the interview. To start, please introduce yourself briefly: "
+                    "tell me your primary role/title, your top 2 technical strengths, and one recent accomplishment."
+                )
 
-            # Send greeting as the first question (no extra delay so candidate can respond immediately)
+            # Update session state with the intro question
+            session["last_question_text"] = intro_q
+            session["conversation_history"].append({"role": "assistant", "content": intro_q})
+
+            # Send intro as the first question
             messages.append({
                 "type": "question",
-                "text": greeting,
+                "text": intro_q,
                 "index": session["current_question_index"] + 1,
+                "total": session.get("max_questions"),
                 "delay_ms": int(settings.INTER_QUESTION_PAUSE_SECONDS * 1000),
             })
             return messages
@@ -251,6 +470,7 @@ async def step_interview(session_id: str, incoming_answer: Optional[str]) -> Lis
                     "type": "question",
                     "text": question,
                     "index": session["current_question_index"] + 1,
+                    "total": session.get("max_questions"),
                     "delay_ms": int(settings.INTER_QUESTION_PAUSE_SECONDS * 1000),
                 })
                 return messages
@@ -296,7 +516,41 @@ async def step_interview(session_id: str, incoming_answer: Optional[str]) -> Lis
                     f"Average score: {avg_score if avg_score is not None else 'N/A'}\n"
                     "Thank you for participating."
                 )
-                messages.append({"type": "end", "summary": summary_text})
+                # Save final records (transcripts, proctoring report, candidate result) asynchronously
+                try:
+                    # Run final interview analysis agent to produce summary & aggregated score before saving records.
+                    try:
+                        # Build transcript_text: prefer session['transcripts'] (raw speech transcripts) else fall back to conversation_history
+                        transcripts = session.get("transcripts") or []
+                        if transcripts and any(t.get("text") for t in transcripts):
+                            transcript_text = "\n".join([t.get("text", "") for t in transcripts if t.get("text")])
+                        else:
+                            ch = session.get("conversation_history") or []
+                            transcript_text = "\n".join([m.get("content", "") for m in ch if m.get("content")])
+                        # Call the synchronous analyzer via a thread so we don't block the event loop directly
+                        agent_report = await asyncio.to_thread(openai_client.analyze_full_interview, transcript_text, session.get("resume_summary", ""), session.get("per_question_analysis") or [])
+                        if isinstance(agent_report, dict):
+                            session["final_agent_report"] = agent_report
+                    except Exception:
+                        logging.exception("Final interview analysis failed for session %s", session_id)
+
+                    await asyncio.to_thread(_write_records_sync, session)
+                except Exception:
+                    logging.exception("Failed to write session records for session %s", session_id)
+
+                # Build records links (served via /static/records/<session_id>/)
+                sid = session_id
+                records_base = f"/static/records/{sid}"
+                end_payload = {
+                    "type": "end",
+                    "summary": summary_text,
+                    "records": {
+                        "transcript": f"{records_base}/transcript.md",
+                        "proctoring_report": f"{records_base}/proctoring_report.md",
+                        "candidate_result": f"{records_base}/candidate_result.md",
+                    },
+                }
+                messages.append(end_payload)
                 return messages
             else:
                 # Prefer a targeted follow-up question from the analysis if provided.
@@ -324,6 +578,7 @@ async def step_interview(session_id: str, incoming_answer: Optional[str]) -> Lis
                     "type": "question",
                     "text": next_q,
                     "index": session["current_question_index"] + 1,
+                    "total": session.get("max_questions"),
                     "delay_ms": int(settings.INTER_QUESTION_PAUSE_SECONDS * 1000),
                 })
                 return messages
@@ -451,8 +706,8 @@ async def handle_audio_ws(websocket, session_id: str) -> None:
                             buf,
                             msg.get("language", "en-US")
                         )
-                        await websocket.send_json({
-                            "type": "transcript",
+                        # Build response payload
+                        resp = ({"type": "transcript",
                             "transcript": result.get("transcript", ""),
                             "engine": result.get("engine"),
                             "confidence": result.get("confidence"),
@@ -461,6 +716,29 @@ async def handle_audio_ws(websocket, session_id: str) -> None:
                             "transcript": "",
                             "error": result.get("error")
                         })
+
+                        # Append recognized transcript to session record for later saving
+                        try:
+                            session.setdefault("transcripts", [])
+                            if result.get("success"):
+                                session["transcripts"].append({
+                                    "ts": time.time(),
+                                    "source": "speech",
+                                    "text": result.get("transcript", ""),
+                                    "engine": result.get("engine"),
+                                    "confidence": result.get("confidence"),
+                                })
+                            else:
+                                session["transcripts"].append({
+                                    "ts": time.time(),
+                                    "source": "speech",
+                                    "text": "",
+                                    "error": result.get("error")
+                                })
+                        except Exception:
+                            logging.exception("Failed to append transcript for session %s", session_id)
+
+                        await websocket.send_json(resp)
 
                     except Exception as exc:
                         logger.exception("Error recognizing audio")
@@ -548,6 +826,22 @@ async def handle_video_ws(websocket, session_id: str) -> None:
 
             if events:
                 session["proctoring_events"].extend(events)
+
+                # Save screenshots for abnormal events (MULTIPLE_FACES, LOOKING_AWAY, NO_FACE)
+                try:
+                    for ev in events:
+                        code = (ev.get("code") or "").upper()
+                        if code in ("MULTIPLE_FACES", "LOOKING_AWAY", "NO_FACE"):
+                            try:
+                                saved = await asyncio.to_thread(_save_screenshot_sync, session_id, img_bytes, time.time())
+                                if saved:
+                                    session.setdefault("proctoring_screenshots", [])
+                                    session["proctoring_screenshots"].append(saved)
+                            except Exception:
+                                logging.exception("Failed to save screenshot for session %s", session_id)
+                except Exception:
+                    logging.exception("Error handling event screenshots for session %s", session_id)
+
                 await websocket.send_json({"type": "proctoring_event", "events": events})
 
             now = time.time()

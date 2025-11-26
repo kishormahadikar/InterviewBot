@@ -180,22 +180,34 @@ def generate_interview_question(
 ) -> str:
     """
     Given a resume summary and conversation history, ask the model to produce the next interview question.
+
+    The optional config can include:
+      - temperature
+      - max_completion_tokens
+      - remaining_questions (int): how many questions remain in this interview session
     """
     config = config or {}
     temperature = float(config.get("temperature", 0.7))
     max_completion_tokens = int(config.get("max_completion_tokens", config.get("max_tokens", 80)))
+    remaining = config.get("remaining_questions", None)
 
     system_prompt = {
         "role": "system",
         "content": (
-            "You are an expert interviewer. Your goal is to behave like a skilled, professional technical interviewer "
-            "who asks clear, non-leading, open-ended questions that probe for competence, reasoning, and depth. "
-            "Given a candidate resume summary and the conversation so far, produce a single concise next interview question. "
-            "Guidelines: 1) Prefer open-ended or behavioral prompts (e.g., 'Tell me about a time...', 'How would you design...'). "
-            "2) Avoid simply repeating facts the candidate mentioned; do not 'lock on' to a single keyword unless warranted by context. "
-            "3) If the conversation shows gaps or ambiguity in the candidate's prior answer, the model should ask a targeted clarifying or follow-up question. "
-            "4) Keep the question focused and appropriate for a technical interview (mix of conceptual, design, and behavioral). "
-            "5) Return only the question text — do not include analysis, commentary, or metadata."
+            "You are an expert interviewer. Behave like a skilled, professional technical interviewer who asks clear, "
+            "non-leading, open-ended questions that probe for competence, reasoning, and depth. Given the candidate's "
+            "resume summary and the conversation so far, produce a single concise next interview question. "
+            "Guidelines: "
+            "1) Prefer open-ended or behavioral prompts (e.g., 'Tell me about a time...', 'How would you design...'). "
+            "2) Do NOT repeat the same narrow topic across multiple questions. If the most recent assistant questions and candidate answers "
+            "focus on a single topic, choose a different relevant topic for breadth unless the candidate's answer explicitly requests a follow-up. "
+            "3) If the candidate's prior answer contains gaps, contradictions, or vagueness, ask a short targeted clarifying follow-up specific to that gap. "
+            "4) Balance question types: include conceptual, design, debugging, and behavioral prompts across the session. "
+            "5) Use the number of remaining questions (when provided) to plan: "
+            "   - If remaining >= 3: prefer breadth and prioritize unanswered topics or distinct skills. "
+            "   - If remaining is 1 or 2: prefer synthesis, depth, or closing prompts that ask for summaries, trade-offs, or demonstrations of thought process. "
+            "6) Avoid asking the candidate to simply repeat resume lines; prefer tasks or questions that reveal reasoning and depth. "
+            "7) Return only the question text — do not include analysis, commentary, or metadata."
         ),
     }
 
@@ -207,6 +219,10 @@ def generate_interview_question(
     for msg in conversation_history or []:
         role = msg.get("role", "user")
         user_parts.append({"role": role, "content": msg.get("content", "")})
+
+    # Provide the remaining questions as explicit context when available so the model can plan
+    if remaining is not None:
+        user_parts.append({"role": "user", "content": f"Questions remaining in this session: {int(remaining)}. Use this to prioritize question depth vs breadth."})
 
     user_parts.append(
         {"role": "user", "content": "Now produce the next interview question only."}
@@ -332,6 +348,100 @@ def analyze_proctoring_events(events: List[Dict[str, Any]]) -> Dict[str, Any]:
 # ---------------------------------------------------------------------
 # NEW OPTIONAL FUNCTION (safe, unused unless you call it)
 # ---------------------------------------------------------------------
+def analyze_full_interview(transcript_text: str, resume_summary: str, per_question_analysis: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """
+    Produce a final interview summary and aggregated scoring.
+
+    Note: this function is synchronous so it can be executed safely via asyncio.to_thread()
+    by the caller without blocking the event loop.
+
+    Returns JSON:
+      {
+        "candidate_name": str or null,
+        "interview_summary": str,
+        "aggregated_score": int (0-10),
+        "strengths": [str],
+        "weaknesses": [str],
+        "recommendations": [str],
+        "keywords": [str],
+        "safety_flags": [str]
+      }
+
+    This function calls the LLM with a constrained JSON output and defensive parsing.
+    """
+    per_question_analysis = per_question_analysis or []
+    system_prompt = {
+        "role": "system",
+        "content": (
+            "You are a careful, professional interviewer and report-writer. Given the full interview transcript "
+            "and a short resume summary, produce a concise human-style interview report. Return JSON ONLY with keys: "
+            "candidate_name, interview_summary (3-6 sentences), aggregated_score (0-10 integer), strengths (list of 1-6 short items), "
+            "weaknesses (list of 1-6 short items), recommendations (list), keywords (top 6 topics), safety_flags (list of strings). "
+            "Do not invent facts; base all items on the transcript and resume summary. If unsure about the candidate name, return null."
+        ),
+    }
+
+    user_prompt = {
+        "role": "user",
+        "content": (
+            "Transcript:\n\n" + transcript_text + "\n\n"
+            "Resume summary:\n\n" + resume_summary + "\n\n"
+            "Per-question analysis (if available):\n" + json.dumps(per_question_analysis, indent=2, default=str) + "\n\n"
+            "Return JSON only."
+        ),
+    }
+
+    try:
+        raw = _call_chat(messages=[system_prompt, user_prompt], temperature=0.2, max_completion_tokens=600)
+
+        # Defensive parsing: try json.loads; if fails, extract first {...} block
+        try:
+            parsed = json.loads(raw)
+        except Exception:
+            start = raw.find("{")
+            end = raw.rfind("}")
+            parsed = json.loads(raw[start:end+1]) if start != -1 and end != -1 else None
+
+        if not isinstance(parsed, dict):
+            return {
+                "candidate_name": None,
+                "interview_summary": "Could not parse LLM output.",
+                "aggregated_score": 0,
+                "strengths": [],
+                "weaknesses": [],
+                "recommendations": [],
+                "keywords": [],
+                "safety_flags": [],
+                "raw": raw,
+            }
+
+        # Normalize fields
+        try:
+            agg = parsed.get("aggregated_score", parsed.get("score", 0))
+            agg_int = int(round(float(agg))) if agg is not None else 0
+            agg_int = max(0, min(10, agg_int))
+        except Exception:
+            agg_int = 0
+
+        return {
+            "candidate_name": parsed.get("candidate_name") or parsed.get("name") or None,
+            "interview_summary": parsed.get("interview_summary", "").strip(),
+            "aggregated_score": agg_int,
+            "strengths": parsed.get("strengths", []) or [],
+            "weaknesses": parsed.get("weaknesses", []) or [],
+            "recommendations": parsed.get("recommendations", []) or [],
+            "keywords": parsed.get("keywords", []) or [],
+            "safety_flags": parsed.get("safety_flags", []) or [],
+            "raw": None if isinstance(parsed, dict) else raw,
+        }
+
+    except GenericAppError:
+        raise
+    except Exception as exc:
+        logger.exception("Failed to analyze full interview: %s", exc)
+        raise GenericAppError("Failed to produce final interview analysis.") from exc
+
+
 async def get_resume_profile(resume_text: str) -> Dict[str, Any]:
     """
     Optional structured resume analysis.
