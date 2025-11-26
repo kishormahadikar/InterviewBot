@@ -1,0 +1,255 @@
+:root {
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --muted-surface: #f8fafc;
+  --text: #0f172a;
+  --muted: #6b7280;
+  --brand-yellow: #f6c400;
+  --brand-yellow-dark: #e0ad00;
+  --accent: #0ea5a3;
+  --success: #16a34a;
+  --danger: #ef4444;
+  --border: #e6e9ee;
+  --focus-ring: rgba(14, 165, 163, 0.18);
+  --shadow-lg: 0 8px 24px rgba(17, 24, 39, 0.08);
+  --shadow-sm: 0 2px 6px rgba(17, 24, 39, 0.06);
+  --radius-md: 12px;
+  --mic-size: 72px;
+  --touch-min: 44px;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+  line-height: 1.5;
+  /* This matches your header/footer/main layout */
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  padding: 12px;
+  gap: 12px;
+}
+
+/* --- HEADER --- */
+/* HTML uses "site-header", CSS previously used "header" */
+.site-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: linear-gradient(180deg, var(--brand-yellow) 0%, var(--brand-yellow-dark) 100%);
+  padding: 12px 18px;
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  color: #0b1220;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+#app-title {
+  font-size: 1.1rem;
+  margin: 0;
+  font-weight: 700;
+}
+
+/* Status bar inside header */
+.statusbar {
+  display: flex;
+  gap: 12px;
+  background: rgba(255, 255, 255, 0.2);
+  padding: 4px 12px;
+  border-radius: 8px;
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+/* --- MAIN GRID LAYOUT --- */
+.main-grid {
+  display: grid;
+  grid-template-columns: 1fr 320px; /* Main content vs Sidebar */
+  gap: 18px;
+  flex: 1; /* Take up remaining vertical space */
+  max-width: 1200px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+@media (max-width: 900px) {
+  .main-grid {
+    grid-template-columns: 1fr; /* Stack on mobile */
+  }
+}
+
+/* --- LEFT PANEL (Question + Response) --- */
+/* HTML uses "ai-question-area", CSS previously used "interview" */
+.ai-question-area, .response-area {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 20px;
+  box-shadow: var(--shadow-sm);
+}
+
+/* The AI Question Text */
+.ai-question {
+  font-size: 1.2rem;
+  font-weight: 600;
+  color: var(--text);
+  margin-top: 10px;
+  min-height: 80px;
+}
+
+.question-header, .response-area h2 {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 0;
+  margin-bottom: 16px;
+  font-size: 0.95rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+/* --- MICROPHONE BUTTON --- */
+/* HTML uses "mic-button", CSS previously used "mic-btn" */
+.mic-button {
+  width: var(--mic-size);
+  height: var(--mic-size);
+  border-radius: 50%;
+  border: none;
+  /* Red gradient for inactive/stop */
+  background: radial-gradient(circle at 30% 25%, rgba(255,255,255,0.2), transparent), 
+              linear-gradient(180deg, #ff6b6b 0%, #ef4444 100%);
+  color: white;
+  font-size: 24px;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(239, 68, 68, 0.2);
+  transition: transform 0.2s, box-shadow 0.2s;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto; /* Center it */
+}
+
+.mic-button:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 25px rgba(239, 68, 68, 0.3);
+}
+
+.mic-button:disabled {
+  background: #e2e8f0;
+  box-shadow: none;
+  cursor: not-allowed;
+  color: #94a3b8;
+}
+
+/* Active state (you might toggle a class in JS, but usually we swap colors) */
+.mic-button[aria-pressed="true"] {
+  /* Teal gradient for Active/Listening */
+  background: radial-gradient(circle at 30% 25%, rgba(255,255,255,0.2), transparent),
+              linear-gradient(180deg, #06b6d4 0%, #0ea5a3 100%);
+  box-shadow: 0 6px 18px rgba(14, 165, 163, 0.3);
+}
+
+.mic-control {
+  text-align: center;
+  margin-bottom: 20px;
+}
+
+.mic-status {
+  margin-top: 8px;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+/* --- TRANSCRIPT BOX --- */
+.live-transcript {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--muted-surface);
+  resize: none;
+  font-family: inherit;
+  color: var(--text);
+}
+
+/* --- RIGHT SIDEBAR (Proctoring) --- */
+/* HTML uses "proctoring-panel", CSS previously used "proctor" */
+.proctoring-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  height: fit-content;
+}
+
+.camera-preview {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4/3;
+  background: #000;
+  border-radius: 8px;
+  display: block;
+}
+
+.proctor-consent {
+  background: #fff7ed; /* light orange bg */
+  border: 1px solid #fed7aa;
+  padding: 12px;
+  border-radius: 8px;
+  font-size: 0.85rem;
+  margin-bottom: 12px;
+}
+
+/* --- TEXT INPUT FALLBACK --- */
+.text-response-form {
+  margin-top: 16px;
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+
+.text-input-row {
+  display: flex;
+  gap: 8px;
+}
+
+.text-input-row input {
+  flex: 1;
+  padding: 8px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+}
+
+.send-button {
+  background: var(--text);
+  color: white;
+  border: none;
+  padding: 0 16px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+/* --- FOOTER --- */
+.site-footer {
+  margin-top: auto;
+  text-align: center;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px; height: 1px;
+  overflow: hidden;
+  clip: rect(0,0,0,0);
+}

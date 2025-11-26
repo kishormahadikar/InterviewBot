@@ -1,0 +1,41 @@
+fastapi==0.95.2
+uvicorn[standard]==0.22.0
+python-multipart==0.0.6
+websockets==11.0.3
+openai==0.27.8
+httpx==0.24.1
+pypdf==3.13.0
+python-dotenv==1.0.0
+numpy
+
+# Speech & audio (local/offline/testing)
+SpeechRecognition==3.8.1
+vosk
+pocketsphinx
+soundfile==0.12.1
+sounddevice
+av
+
+# Computer vision / pose / proctoring
+opencv-python
+mediapipe
+
+# Async file handling, websockets helpers
+aiofiles==23.1.0
+
+# Security / auth / crypto
+python-jose==3.3.0
+passlib[bcrypt]==1.7.4
+cryptography
+python-magic
+
+# Observability, storage, async workers
+prometheus-client
+redis
+
+# Dev / QA / lint / typing / testing
+pytest
+pytest-asyncio
+mypy
+black
+flake8

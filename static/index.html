@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="session-id" content="" />
+  <title>YellowRoom Interview — AI Interviewer</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <meta name="color-scheme" content="light">
+</head>
+<body data-session-id="" class="theme-yellow">
+  <header class="site-header" role="banner">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">
+        <!-- Simple inline SVG logo (yellow/white theme) -->
+        <svg width="40" height="40" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+          <rect width="100" height="100" rx="16" fill="#FFD54A"/>
+          <text x="50%" y="55%" font-size="46" text-anchor="middle" fill="#fff" font-family="Arial, Helvetica, sans-serif" dy=".35em">YR</text>
+        </svg>
+      </div>
+      <h1 id="app-title">YellowRoom Interview</h1>
+    </div>
+
+    <div class="statusbar" role="status" aria-label="Connection and mode status">
+      <div class="status-item">
+        <span class="status-label">Speech mode:</span>
+        <span id="speech-mode" class="status-value" aria-live="polite">Browser Speech</span>
+      </div>
+
+      <div class="status-item">
+        <span class="status-label">WebSocket:</span>
+        <span id="ws-status" class="status-value" aria-live="polite" data-state="disconnected">Disconnected</span>
+      </div>
+
+      <div class="status-item">
+        <span class="status-label">Interview step:</span>
+        <span id="interview-step" class="status-value" aria-live="polite">Waiting to begin</span>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="main-grid" role="main">
+    <section id="question-area" class="ai-question-area" aria-labelledby="question-heading">
+      <div class="question-header">
+        <h2 id="question-heading">AI Question</h2>
+        <div id="question-controls" class="question-controls">
+          <button id="prefer-text-toggle" class="plain-toggle" aria-pressed="false" aria-controls="response-area" aria-label="Prefer text mode">Prefer text mode</button>
+          <button id="try-speech-again" class="plain-toggle" aria-pressed="false" aria-controls="response-area" aria-label="Try speech again">Try speech again</button>
+          <button id="start-interview" class="start-interview" type="button" aria-pressed="false">Start Interview</button>
+        </div>
+      </div>
+
+      <div id="ai-question" class="ai-question" role="region" aria-labelledby="question-heading" aria-live="polite" aria-atomic="true">
+        <!-- Populated by app.js: the current AI question text -->
+        <p id="ai-question-text">Welcome. When you're ready, start your response using the microphone or the text box below.</p>
+      </div>
+    </section>
+
+    <section id="response-area" class="response-area" aria-labelledby="response-heading">
+      <h2 id="response-heading">Your Response</h2>
+
+      <div class="response-controls">
+        <div class="mic-control">
+          <button id="mic-button"
+                  class="mic-button"
+                  type="button"
+                  aria-pressed="false"
+                  aria-label="Start microphone"
+                  disabled>
+            <span id="mic-icon" aria-hidden="true">🎤</span>
+            <span id="mic-button-label">Start</span>
+          </button>
+
+          <div id="mic-status" class="mic-status" aria-live="polite" aria-atomic="true">Mic: inactive</div>
+        </div>
+
+        <div class="transcript-wrap" role="region" aria-label="Live transcript">
+          <label for="live-transcript" class="visually-hidden">Live transcript (read-only)</label>
+          <textarea id="live-transcript"
+                    class="live-transcript"
+                    readonly
+                    rows="8"
+                    aria-live="polite"
+                    aria-atomic="true"
+                    aria-describedby="transcript-desc"> </textarea>
+          <div id="transcript-desc" class="visually-hidden">Live transcription appears here when speaking. Use the text box to type and send if you prefer.</div>
+        </div>
+      </div>
+
+      <form id="text-response-form" class="text-response-form" action="#" method="post" onsubmit="return false;" aria-labelledby="text-response-label">
+        <label id="text-response-label" for="text-response" class="sr-only">Type your response</label>
+        <div class="text-input-row">
+          <input id="text-response" name="text-response" type="text" placeholder="Type your response and press Send" autocomplete="off" aria-label="Type your response" />
+          <button id="send-button" type="submit" class="send-button">Send</button>
+        </div>
+      </form>
+
+      <div class="assist-links">
+        <button id="show-retry-hints" type="button" class="link-button" aria-expanded="false" aria-controls="retry-hints">Retry tips</button>
+        <div id="retry-hints" hidden>
+          <p>If speech fails, try switching to text mode, ensure your microphone is enabled, or click "Try speech again" to reinitialize the speech pipeline.</p>
+        </div>
+      </div>
+    </section>
+
+    <aside id="proctoring-panel" class="proctoring-panel" aria-labelledby="proctor-heading" role="complementary">
+      <h2 id="proctor-heading">Proctoring & Camera</h2>
+
+      
+
+      <div class="camera-preview-wrap" aria-live="polite">
+        <video id="camera-preview" class="camera-preview" width="240" height="180" autoplay muted playsinline aria-label="Camera preview">Video not available</video>
+        <div id="face-status" class="face-status" aria-live="polite">Face status: unknown</div>
+      </div>
+
+      <div id="proctor-warnings" class="proctor-warnings" aria-live="polite" aria-atomic="true">
+        <h3 class="visually-hidden">Recent proctoring warnings</h3>
+        <ul id="proctor-warnings-list">
+          <li id="no-warnings-placeholder">No warnings</li>
+        </ul>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="site-footer" role="contentinfo">
+    <div class="diagnostics">
+      <button id="diagnostics-toggle" class="diagnostics-toggle" aria-expanded="false" aria-controls="diagnostics-panel">Show Diagnostics</button>
+      <div id="diagnostics-panel" class="diagnostics-panel" hidden>
+        <h3>Diagnostics</h3>
+
+        <section id="capabilities" class="capabilities" aria-labelledby="capabilities-heading" role="region">
+          <h4 id="capabilities-heading">Browser capabilities</h4>
+          <ul>
+            <li>Speech API: <span id="capability-speech" aria-live="polite">Unknown</span></li>
+            <li>Microphone: <span id="capability-mic" aria-live="polite">Unknown</span></li>
+            <li>Camera: <span id="capability-camera" aria-live="polite">Unknown</span></li>
+            <li>WebRTC/MediaRecorder: <span id="capability-mediarecorder" aria-live="polite">Unknown</span></li>
+          </ul>
+        </section>
+
+        <section id="recent-errors-section" aria-labelledby="errors-heading" role="region">
+          <h4 id="errors-heading">Recent errors</h4>
+          <div id="recent-errors" aria-live="polite" aria-atomic="false">
+            <ul id="recent-errors-list">
+              <li id="no-errors-placeholder">No recent errors</li>
+            </ul>
+          </div>
+        </section>
+
+        <section id="diagnostics-actions" class="diagnostics-actions">
+          <button id="download-logs" type="button">Download logs</button>
+          <button id="clear-errors" type="button">Clear errors</button>
+        </section>
+      </div>
+    </div>
+
+    <div class="legal">
+      <small>© YellowRoom. Camera/microphone streams are processed server-side for proctoring and speech recognition. See <a href="/privacy.html">Privacy</a> for retention policy.</small>
+    </div>
+  </footer>
+
+  <noscript>
+    <div class="noscript-warning" role="alert">This app requires JavaScript to function. Please enable JavaScript in your browser.</div>
+  </noscript>
+
+  <script defer src="/static/enhanced_speech.js"></script>
+  <script defer src="/static/app.js"></script>
